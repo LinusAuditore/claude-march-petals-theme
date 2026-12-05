@@ -127,6 +127,13 @@ export function frostSymbol(id = 'frost', c = FROST_COLORS, o = FROST) {
 </symbol>
 <symbol id="${id}" viewBox="-106 -106 212 212" overflow="visible">
 <use href="#${id}-base" x="-106" y="-106" width="212" height="212"/><use href="#${id}-star" x="-106" y="-106" width="212" height="212"/>
+</symbol>
+<!-- lite: for small far flowers, a filled outline instead of a wide stroke and no shine layer -->
+<symbol id="${id}-lite" viewBox="-106 -106 212 212" overflow="visible">
+<path d="${quatrefoil(o.d, o.r + o.outline, 0.5)}" fill="${c.outline}"/>
+<path d="${d}" fill="${c.side}"/>
+<path d="${d}" transform="${face}" fill="${c.face}"/>
+<use href="#${id}-star" x="-106" y="-106" width="212" height="212"/>
 </symbol>`
 }
 

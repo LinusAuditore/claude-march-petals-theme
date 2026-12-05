@@ -72,6 +72,7 @@ export function crimsonSymbol(id = 'crimson', c = CRIMSON_COLORS) {
     .map(([a, b]) => `M${f1(a[0])} ${f1(a[1])}L${f1(b[0])} ${f1(b[1])}`)
     .join('')
   const leafCore = leafAt(-2.1)
+  const allPetals = d => AXES.map(deg => subPath(rotSub(offsetSub(petal, d), deg))).join('')
 
   return `${radial(`${id}-face`, FACE_STOPS)}
 ${radial(`${id}-crease`, FACE_STOPS.map(([o, col]) => [o, mix(col, c.rimLine, 0.55)]))}
@@ -95,6 +96,11 @@ ${[0, 90, 180, 270].map(a => `<use href="#${id}-petal" transform="rotate(${a})"/
 </symbol>
 <symbol id="${id}" viewBox="-106 -106 212 212" overflow="visible">
 <use href="#${id}-petals" x="-106" y="-106" width="212" height="212"/><use href="#${id}-orn" x="-106" y="-106" width="212" height="212"/>
+</symbol>
+<!-- lite: for small far flowers, each layer of all four petals is one path, and the ornament is one band, the spikes and the hub -->
+<symbol id="${id}-lite" viewBox="-106 -106 212 212" overflow="visible">
+<path d="${allPetals(0.55)}" fill="${c.outline}"/><path d="${allPetals(-0.55)}" fill="url(#${id}-rim)"/><path d="${allPetals(-4.2)}" fill="url(#${id}-face)"/>
+<g transform="rotate(-5)"><path d="${band(5.2)}" fill="${c.silverMid}"/><path d="${spikes}" fill="${c.silver}"/><circle r="7" fill="${c.silver}"/></g>
 </symbol>
 <linearGradient id="${id}-dr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b1611"/><stop offset="1" stop-color="#b52a20"/></linearGradient>
 <symbol id="drip" viewBox="-106 -106 212 212" overflow="visible">

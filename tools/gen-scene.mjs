@@ -20,13 +20,29 @@ import { frostDefs } from './frost.mjs'
 
 import { crimsonDefs } from './crimson.mjs'
 
+// ---------------------------------------------------------------- clock
+// The desktop draws the scene as an image: whenever anything in it changes,
+// the whole image is drawn again. So every animation steps on one shared
+// 24 Hz clock (steps() within each keyframe segment; every segment, duration
+// and delay a whole number of ticks), and between ticks nothing changes and
+// nothing is redrawn: at most 24 redraws a second however many flowers move,
+// instead of one per display refresh (60 or 120). Measured: cost scales with
+// redraws, not with how many flowers move.
+const HZ = 24
+const KNOT = 4 // ticks between keyframes of a squash or a spin
+const snap = sec => Math.round(sec * HZ) / HZ
+const knotTimes = span => Array.from({ length: Math.round((span * HZ) / KNOT) + 1 }, (_, k) => (k * KNOT) / HZ)
+// Keyframe offsets to 1e-4 %, so a boundary never drifts off the tick grid.
+const pct = (t, dur) => `${Number(((t / dur) * 100).toFixed(4))}%`
+const f3 = n => Number(n.toFixed(3)).toString()
+
 // ---------------------------------------------------------------- motion
 // Float: a closed loop, never a stop. Each flower travels round a smooth
 // closed curve (an ellipse with two small harmonics, sampled at 24 points, linear in
 // time, last point = first), so it keeps moving at a near-even pace. Its
-// lean is a separate sway on its own group with a period that doesn't line
-// up with the loop, so path and lean never repeat together. Near flowers
-// (depth 1) travel wider loops, at about 4-5 px/s; far ones narrower.
+// lean rides in the same keyframes (two gentle sways per lap), one animated
+// group per flower rather than two: half the style work every frame. Near
+// flowers (depth 1) travel wider loops, at about 4-5 px/s; far ones narrower.
 // Harmonics kept small (<= 0.14) so no loop has a cusp: a cusp would read
 // as a stop and a sharp turn, the very thing the loop is meant to avoid.
 const LOOP_SHAPES = {
@@ -53,42 +69,53 @@ function evenLoop(shape) {
   }
   return [...out, out[0]] // last = first: seamless
 }
+// The lean, as a function of how far round the lap the flower is (0..1):
+// whole-number harmonics, so it too ends where it began.
+const LEAN_DEG = 5
+const LEAN_PHASE = { la: 0.6, lb: 2.1, lc: 4.0 }
+const leanAt = (name, u) => LEAN_DEG * (Math.sin(2 * Math.PI * 2 * u + LEAN_PHASE[name]) + 0.3 * Math.sin(2 * Math.PI * 3 * u))
 const loopCss = Object.entries(LOOP_SHAPES)
   .flatMap(([name, shape]) =>
     Object.entries(LOOP_SIZE).map(([depth, k]) => {
-      const stops = evenLoop(shape).map(([x, y], i) => `${f((i / LOOP_STEPS) * 100)}%{transform:translate(${f(x * k)}px,${f(y * k)}px)}`)
+      const stops = evenLoop(shape).map(
+        ([x, y], i) =>
+          `${Number(((i / LOOP_STEPS) * 100).toFixed(4))}%{transform:translate(${f(x * k)}px,${f(y * k)}px) rotate(${f(leanAt(name, (i % LOOP_STEPS) / LOOP_STEPS))}deg)}`,
+      )
       return `@keyframes ${name}${depth}{${stops.join('')}}.${name}${depth}{animation:${name}${depth} 45s linear infinite}`
     }),
   )
   .join('\n')
-// The lean: a gentle closed sway, also linear and seamless.
-const LEAN_DEG = 5
-const leanCss = (() => {
-  const stops = []
-  for (let i = 0; i <= LOOP_STEPS; i++) {
-    const t = ((i % LOOP_STEPS) / LOOP_STEPS) * 2 * Math.PI
-    stops.push(`${f((i / LOOP_STEPS) * 100)}%{transform:rotate(${f(LEAN_DEG * (Math.sin(t) + 0.3 * Math.sin(2 * t + 0.8)))}deg)}`)
-  }
-  return `@keyframes ln{${stops.join('')}}.ln{animation:ln 27s linear infinite}`
-})()
-const floatCss = loopCss + '\n' + leanCss
+const floatCss = loopCss
 
-// Squash and stretch: a damped spring's turning points, eased between, late
-// in each cycle (the cycle is 30-50 s, so the bounce lasts 2-4 s).
-const squashCss =
-  `@keyframes sp{0%,88%{transform:scale(1,1)}89.5%{transform:scale(1.07,0.94)}91%{transform:scale(0.96,1.04)}92.5%{transform:scale(1.02,0.985)}94%{transform:scale(0.993,1.006)}95.5%,100%{transform:scale(1,1)}}` +
-  `.sp{animation:sp 40s ease-in-out infinite}`
+// Squash and stretch: a damped spring, sampled every KNOT ticks, late in
+// each cycle; the rest of the cycle holds still.
+const SQUASH_DURS = [36, 44] // s
+const SQUASH_SPAN = 2.5 // s
+const squashAt = t => 0.11 * Math.sin((2 * Math.PI * t) / 1.2) * Math.exp(-t / 0.7)
+const squashCss = SQUASH_DURS.map(dur => {
+  const t0 = snap(dur * 0.88)
+  const knots = knotTimes(SQUASH_SPAN).map((t, k, all) => {
+    const a = k === all.length - 1 ? 0 : squashAt(t)
+    return `${pct(t0 + t, dur)}{transform:scale(${f3(1 + a)},${f3(1 - 0.9 * a)})}`
+  })
+  return `@keyframes sp${dur}{0%{transform:scale(1,1)}${knots.join('')}100%{transform:scale(1,1)}}.sp${dur}{animation:sp${dur} ${dur}s steps(${KNOT}) infinite}`
+}).join('\n')
 
-// Quarter turn: hold, then spring to 90 degrees over ~2.6 s. 90 degrees looks
-// like 0, so jumping back at the end of the cycle is invisible.
-const SPRING = [0, 1.1, 0.965, 1.015, 0.995, 1]
-const SPINS = [71, 89, 107]
-const SPIN_SPAN = 2.6 // s
+// Quarter turn: hold, then a damped spring to 90 degrees (about 12%
+// overshoot) over 2.5 s. 90 degrees looks like 0, so jumping back at the end
+// of the cycle is invisible.
+const SPINS = [72, 90, 108] // s; the turn starts half way through
+const SPIN_SPAN = 2.5 // s
+const spinAt = t => {
+  const z = 0.55
+  const w = 4.2
+  const wd = w * Math.sqrt(1 - z * z)
+  return 90 * (1 - Math.exp(-z * w * t) * (Math.cos(wd * t) + ((z * w) / wd) * Math.sin(wd * t)))
+}
 const spinCss = SPINS.map(dur => {
-  const t0 = 0.5
-  const step = SPIN_SPAN / (SPRING.length - 1) / dur
-  const stops = SPRING.map((v, i) => `${f((t0 + i * step) * 100)}%{transform:rotate(${f(v * 90)}deg)}`).join('')
-  return `@keyframes sn${dur}{0%,${f(t0 * 100)}%{transform:rotate(0deg)}${stops}100%{transform:rotate(90deg)}}.sn${dur}{animation:sn${dur} ${dur}s ease-in-out infinite}`
+  const t0 = dur / 2
+  const knots = knotTimes(SPIN_SPAN).map((t, k, all) => `${pct(t0 + t, dur)}{transform:rotate(${f(k === all.length - 1 ? 90 : spinAt(t))}deg)}`)
+  return `@keyframes sn${dur}{0%{transform:rotate(0deg)}${knots.join('')}100%{transform:rotate(90deg)}}.sn${dur}{animation:sn${dur} ${dur}s steps(${KNOT}) infinite}`
 }).join('\n')
 
 const motionCss = [floatCss, squashCss, spinCss].join('\n')
@@ -138,25 +165,27 @@ function flowers(list, symbol, offset = 0) {
       const half = f(106 * s)
       const use = id => `<use href="#${id}" x="-${half}" y="-${half}" width="${sz}" height="${sz}"/>`
       const loop = Object.keys(LOOP_SHAPES)[i % 3] + depth
-      const ld = 38 + ((i * 7.3) % 14) // 38-52 s round the loop
-      const lean = 23 + ((i * 3.7) % 8) // 23-31 s per sway
-      const sd = 30 + ((i * 5.1) % 20) // squash cycle 30-50 s
+      // Whole seconds: a loop segment is then ld/24 s, exactly ld ticks.
+      const ld = 38 + Math.round((i * 7.3) % 14) // 38-52 s round the loop
+      const sd = SQUASH_DURS[i % SQUASH_DURS.length]
       const spin = depth < 3 ? SPINS[i % SPINS.length] : 0
       // Frost: the base keeps the light from one side, only the star spins,
       // and the flower stays nearly upright. Crimson: the whole flower spins,
       // except one with drips, which must keep hanging down.
-      const still = symbol === 'frost' ? use('frost-base') : drip ? use('crimson-petals') : ''
-      const turning = symbol === 'frost' ? use('frost-star') : drip ? use('crimson-orn') : use('crimson-petals') + use('crimson-orn')
+      // Far flowers (depth 3) are small and never spin: they draw the lite
+      // symbol, a fraction of the paths, where the detail could not be seen.
+      const lite = depth === 3
+      const still = lite ? use(`${symbol}-lite`) : symbol === 'frost' ? use('frost-base') : drip ? use('crimson-petals') : ''
+      const turning = lite ? '' : symbol === 'frost' ? use('frost-star') : drip ? use('crimson-orn') : use('crimson-petals') + use('crimson-orn')
       const spinPhase = (i * 0.754877 + 0.31) % 1 // its own sequence, so spins don't march in order
-      const spun = spin ? `<g class="sn${spin}" style="animation-delay:${f(-spinPhase * spin)}s">${turning}</g>` : turning
+      const spun = spin ? `<g class="sn${spin}" style="animation-delay:${-snap(spinPhase * spin) || 0}s">${turning}</g>` : turning
       const drips = drip && symbol === 'crimson' ? use('drip') : ''
       const tilt = symbol === 'frost' ? f(r * 0.2) : r
       return (
         `<g class="o${depth}" transform="translate(${f(x)} ${f(y)})">` +
-        `<g class="${loop}" style="animation-duration:${f(ld)}s;animation-delay:${f(-phase * ld)}s">` +
-        `<g class="ln" style="animation-duration:${f(lean)}s;animation-delay:${f(-((phase + 0.43) % 1) * lean)}s">` +
-        `<g class="sp" style="animation-duration:${f(sd)}s;animation-delay:${f(-((phase + 0.3) % 1) * sd)}s">` +
-        `<g transform="rotate(${tilt})">${drips}${still}${spun}</g></g></g></g></g>`
+        `<g class="${loop}" style="animation-duration:${ld}s;animation-timing-function:steps(${ld});animation-delay:${-snap(phase * ld) || 0}s">` +
+        `<g class="sp${sd}" style="animation-delay:${-snap(((phase + 0.3) % 1) * sd) || 0}s">` +
+        `<g transform="rotate(${tilt})">${drips}${still}${spun}</g></g></g></g>`
       )
     })
     .join('\n')
