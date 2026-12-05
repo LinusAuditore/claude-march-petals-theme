@@ -1,0 +1,6 @@
+{
+  "name": "claude-march-petals-theme",
+  "description": "A four-petal flower theme for the Claude desktop and mobile apps.",
+  "owner": { "name": "LinusAuditore" },
+  "plugins": [{ "name": "march-petals", "source": "./" }]
+}

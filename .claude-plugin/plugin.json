@@ -1,0 +1,11 @@
+{
+  "name": "march-petals",
+  "version": "0.2.0",
+  "description": "Four-petal flowers at the edges of the backdrop that drift round slow loops, now and then bounce and spin a quarter turn: blue-white by day, crimson by night.",
+  "author": {
+    "name": "LinusAuditore"
+  },
+  "license": "BSD-2-Clause",
+  "homepage": "https://github.com/LinusAuditore/claude-march-petals-theme",
+  "repository": "https://github.com/LinusAuditore/claude-march-petals-theme"
+}
